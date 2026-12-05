@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -50,7 +52,7 @@ import ch.rolfwalker.eidgenoss.model.Money
 import ch.rolfwalker.eidgenoss.model.Phase
 
 @Composable
-fun GameScreen(game: GameController, onExit: () -> Unit) {
+fun GameScreen(game: GameController, onExit: () -> Unit, notice: String? = null) {
     var spaceSel by rememberSaveable { mutableStateOf<Int?>(null) }
     var manage by rememberSaveable { mutableStateOf<Int?>(null) }
     var trade by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -125,6 +127,16 @@ fun GameScreen(game: GameController, onExit: () -> Unit) {
             if (a != null) DecisionOverlay(game, a, onManage)
         }
         game.cardPopup?.let { CardPopupView(it, game) }
+        if (notice != null) {
+            Row(
+                Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(8.dp)
+                    .widthIn(max = 520.dp).background(rgb(0.35, 0.22, 0.02), RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Spinner()
+                T(notice, 13.sp, FontWeight.SemiBold)
+            }
+        }
         if (s.phase == Phase.GAME_OVER && !game.busy) WinOverlay(game, onExit)
         if (game.connectionLost) {
             Box(Modifier.fillMaxSize()) {

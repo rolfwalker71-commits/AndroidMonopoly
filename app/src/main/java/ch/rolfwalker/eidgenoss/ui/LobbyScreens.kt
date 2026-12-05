@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ch.rolfwalker.eidgenoss.model.Difficulty
 import ch.rolfwalker.eidgenoss.model.Tokens
+import ch.rolfwalker.eidgenoss.net.HubService
 import ch.rolfwalker.eidgenoss.net.LobbySeat
 
 @Composable
@@ -149,37 +150,40 @@ fun OnlineScreen(app: AppModel) {
     BackToMenu(app)
     val svc = app.online
     var code by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf(app.playerName) }
     ScreenFrame {
         CenteredScroll {
             HeaderBar("Online spielen") { app.goMenu() }
             if (svc == null) return@CenteredScroll
             if (svc.joined && !svc.isHost) {
-                StatusPanel("Verbunden mit Raum ${svc.roomCode} – warte auf den Start durch den Gastgeber …", spinning = false) {
-                    Icon(Icons.Filled.CheckCircle, null, tint = Theme.positive)
-                }
+                StatusPanel(
+                    if (svc.reconnecting) svc.statusText else "Verbunden mit Raum ${svc.roomCode} – warte auf den Start durch den Gastgeber …",
+                    spinning = svc.reconnecting,
+                ) { Icon(Icons.Filled.CheckCircle, null, tint = Theme.positive) }
                 if (app.remoteLobby.isNotEmpty()) for (s in app.remoteLobby) SeatRow(s)
                 else for (p in svc.visiblePeers) SeatRow(LobbySeat(0, p.name, 0, "host"))
             } else {
-                StatusPanel(svc.statusText, spinning = !svc.isAuthenticated && !svc.statusText.startsWith("Online ist") && !svc.statusText.startsWith("Anmeldung") || svc.busy) {
+                StatusPanel(svc.statusText, spinning = svc.busy) {
                     Icon(Icons.Filled.SportsEsports, null, tint = Theme.gold)
                 }
-                PrimaryButton({ app.createOnlineRoom() }, enabled = svc.isAuthenticated && !svc.busy) {
+                SetupCard("Dein Name") {
+                    AppTextField(name, { name = it.take(20); app.playerName = name }, "Name", Modifier.fillMaxWidth().panel(12.dp).padding(12.dp))
+                }
+                PrimaryButton({ app.createOnlineRoom() }, enabled = !svc.busy) {
                     LabelContent("Raum eröffnen", Icons.Filled.GroupAdd, 20.sp)
                 }
                 Column(Modifier.fillMaxWidth().panel(16.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionTitle("Mit Code beitreten")
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         AppTextField(
-                            code, { code = it.filter { c -> c.isDigit() }.take(6) }, "123456",
-                            Modifier.weight(1f).panel(12.dp).padding(12.dp), 22, keyboardNumber = true,
+                            code,
+                            { code = it.uppercase().filter { c -> c in HubService.CODE_ALPHABET }.take(HubService.CODE_LENGTH) },
+                            "Code", Modifier.weight(1f).panel(12.dp).padding(12.dp), 22, keyboardCode = true,
                         )
-                        GlassButton({ app.joinOnlineRoom(code) }, enabled = svc.isAuthenticated && code.length == 6 && !svc.busy, compact = true, fill = false) {
+                        GlassButton({ app.joinOnlineRoom(code) }, enabled = code.length == HubService.CODE_LENGTH && !svc.busy, compact = true, fill = false) {
                             LabelContent("Beitreten", Icons.Filled.Login, 15.sp, FontWeight.SemiBold)
                         }
                     }
-                }
-                if (!svc.isAuthenticated) {
-                    GlassButton({ svc.authenticate() }, compact = true) { LabelContent("Erneut versuchen", null, 15.sp, FontWeight.SemiBold) }
                 }
                 Column(Modifier.fillMaxWidth().panel(14.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     T("So funktioniert es", 13.sp, FontWeight.Bold, Theme.gold)

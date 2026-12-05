@@ -73,6 +73,8 @@ class GameController(
     var state by mutableStateOf(initial)
         private set
     var transport: GameTransport? = null
+    /** Wird nach jeder Änderung aufgerufen (Gastgeber online: Stand für die Serververwaltung). */
+    var onChanged: ((GameState) -> Unit)? = null
     var peerSeats: MutableMap<String, Int> = mutableMapOf()
 
     // Darstellung
@@ -151,6 +153,7 @@ class GameController(
             }
         }
         WidgetBridge.update(context, state, localIDs)
+        onChanged?.invoke(state)
         playEvents()
     }
 

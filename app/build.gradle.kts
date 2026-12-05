@@ -7,18 +7,19 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-// Firebase (Online-Modus) nur, wenn eine google-services.json vorhanden ist.
-// Ohne Datei baut die App trotzdem; der Online-Modus meldet dann «nicht eingerichtet».
-if (file("google-services.json").exists()) {
-    apply(plugin = "com.google.gms.google-services")
-}
-
 // Signierung aus keystore.properties (nicht im Repo), z. B.:
 // storeFile=/Users/…/eidgenoss-release.jks, storePassword=…, keyAlias=eidgenoss, keyPassword=…
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
+
+// Online-Spiel: GameHub-Server. Für Tests: ./gradlew assembleRelease -PhubUrl=ws://10.0.2.2:5467/ws
+val hubUrl = (findProperty("hubUrl") as String?) ?: "wss://gamehub.rolfwalker.ch/ws"
+
+// App-Update: neuestes GitHub-Release. Für Tests: -PupdateApi=http://10.0.2.2:8765/latest.json
+val updateApi = (findProperty("updateApi") as String?)
+    ?: "https://api.github.com/repos/rolfwalker71-commits/AndroidMonopoly/releases/latest"
 
 android {
     namespace = "ch.rolfwalker.eidgenoss"
@@ -28,9 +29,15 @@ android {
         applicationId = "ch.rolfwalker.eidgenoss"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2026120101
-        versionName = "1.0.0"
+        versionCode = 2026120501
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "HUB_URL", "\"$hubUrl\"")
+        buildConfigField("String", "UPDATE_API", "\"$updateApi\"")
+        // optionaler APP_KEY des Servers, nicht im Repo (hubKey=… in keystore.properties)
+        buildConfigField("String", "HUB_KEY", "\"${keystoreProps.getProperty("hubKey", "")}\"")
+        // unverschlüsselt nur für lokale Testserver (ws:// bzw. http://)
+        manifestPlaceholders["cleartext"] = (hubUrl.startsWith("ws://") || updateApi.startsWith("http://")).toString()
     }
 
     signingConfigs {
@@ -59,7 +66,10 @@ android {
     kotlin {
         compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 
@@ -79,15 +89,12 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
 
     // Nearby-Mehrspieler (WLAN/Bluetooth ohne Server)
     implementation("com.google.android.gms:play-services-nearby:19.3.0")
 
-    // Online über Firebase (Realtime Database + anonyme Anmeldung)
-    implementation(platform("com.google.firebase:firebase-bom:34.4.0"))
-    implementation("com.google.firebase:firebase-database")
-    implementation("com.google.firebase:firebase-auth")
+    // Online über den GameHub-Server (WebSocket)
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // Homescreen-Widget
     implementation("androidx.glance:glance-appwidget:1.1.1")

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import ch.rolfwalker.eidgenoss.BuildConfig
 import ch.rolfwalker.eidgenoss.audio.SoundEngine
 import ch.rolfwalker.eidgenoss.game.GameController
 import ch.rolfwalker.eidgenoss.game.SaveStore
@@ -15,6 +16,7 @@ import ch.rolfwalker.eidgenoss.game.SessionRole
 import ch.rolfwalker.eidgenoss.model.Difficulty
 import ch.rolfwalker.eidgenoss.model.GameState
 import ch.rolfwalker.eidgenoss.model.HouseRules
+import ch.rolfwalker.eidgenoss.model.Phase
 import ch.rolfwalker.eidgenoss.model.Player
 import ch.rolfwalker.eidgenoss.model.Tokens
 import ch.rolfwalker.eidgenoss.net.AppJson
@@ -22,7 +24,7 @@ import ch.rolfwalker.eidgenoss.net.GameTransport
 import ch.rolfwalker.eidgenoss.net.LobbySeat
 import ch.rolfwalker.eidgenoss.net.NearbyService
 import ch.rolfwalker.eidgenoss.net.NetMessage
-import ch.rolfwalker.eidgenoss.net.OnlineService
+import ch.rolfwalker.eidgenoss.net.HubService
 import ch.rolfwalker.eidgenoss.widget.WidgetBridge
 
 enum class SetupMode { SOLO, HOTSEAT }
@@ -47,7 +49,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
     var net by mutableStateOf<NearbyService?>(null)
         private set
-    var online by mutableStateOf<OnlineService?>(null)
+    var online by mutableStateOf<HubService?>(null)
         private set
     var transport: GameTransport? = null
     var remoteLobby by mutableStateOf<List<LobbySeat>>(emptyList())
@@ -173,6 +175,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val state = GameState.create(players, houseRules)
         val g = GameController(ctx, state, SessionRole.HOST, setOf(0), hostLevel)
         g.transport = t
+        online?.let { hub -> g.onChanged = { s -> publishOnline(hub, s) }; publishOnline(hub, state) }
         val map = mutableMapOf<String, Int>()
         t.peerList.forEachIndexed { i, peer -> map[peer.key] = i + 1 }
         g.peerSeats = map
@@ -202,52 +205,81 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         when (msg) {
             is NetMessage.Lobby -> remoteLobby = msg.seats
             is NetMessage.Start -> {
-                net?.stop()
-                val g = GameController(ctx, msg.state, SessionRole.CLIENT, setOf(msg.you), msg.level)
-                g.transport = transport
-                begin(g)
+                val running = game
+                if (running != null) {
+                    // erneut zugestellt, nachdem die Verbindung weg war
+                    running.receive(msg.state)
+                } else {
+                    net?.stop()
+                    val g = GameController(ctx, msg.state, SessionRole.CLIENT, setOf(msg.you), msg.level)
+                    g.transport = transport
+                    begin(g)
+                }
             }
             is NetMessage.State -> game?.receive(msg.state)
             else -> Unit
         }
     }
 
-    // MARK: Online (Firebase)
+    // MARK: Online (GameHub)
 
     fun openOnline() {
-        val service = OnlineService(ctx)
+        val service = HubService(BuildConfig.HUB_URL, BuildConfig.HUB_KEY)
         online = service
         transport = service
         service.onMessage = { msg, key ->
-            if (msg is NetMessage.Action) game?.handleRemote(msg.action, key) else clientReceive(msg)
-        }
-        service.onPlayerLeft = { key -> game?.let { if (it.role == SessionRole.HOST) it.peerDisconnected(key) } }
-        service.onHostLost = {
-            val g = game
-            if (g != null) g.connectionLost = true
-            else {
-                service.leave()
-                service.statusText = "Der Gastgeber hat den Raum geschlossen."
-                remoteLobby = emptyList()
+            if (service.isHost) {
+                if (msg is NetMessage.Action) game?.handleRemote(msg.action, key)
+            } else {
+                clientReceive(msg)
             }
         }
-        service.onPlayersChanged = { if (screen == Screen.HostLobby) broadcastLobby() }
-        service.authenticate()
+        service.onPlayersChanged = {
+            if (service.isHost) {
+                if (screen == Screen.Online && game == null) screen = Screen.HostLobby
+                broadcastLobby()
+            }
+        }
+        service.onPlayerLeft = { key -> game?.let { if (it.role == SessionRole.HOST) it.peerDisconnected(key) } }
+        service.onResync = { key -> resync(key) }
+        service.onClosed = {
+            val g = game
+            if (g != null) {
+                if (g.state.phase != Phase.GAME_OVER) g.connectionLost = true
+            } else {
+                remoteLobby = emptyList()
+                if (screen == Screen.HostLobby) screen = Screen.Online
+            }
+        }
         hostAICount = 0
         screen = Screen.Online
     }
 
-    fun createOnlineRoom() {
-        val s = online ?: return
-        s.createRoom(myName) {
-            screen = Screen.HostLobby
+    /** Nach einem Verbindungsabbruch bekommt der Mitspieler den aktuellen Stand nochmals. */
+    private fun resync(key: String) {
+        val hub = online ?: return
+        if (!hub.isHost) return
+        val g = game
+        if (g == null) {
             broadcastLobby()
+        } else {
+            val seat = g.peerSeats[key] ?: return
+            hub.sendTo(key, NetMessage.Start(seat, g.state, g.level))
         }
     }
 
+    private fun publishOnline(hub: HubService, s: GameState) {
+        val status = if (s.phase == Phase.GAME_OVER) "finished" else "playing"
+        val info = s.winner?.let { "Sieger: ${s.players[it].name}" } ?: "Zug ${s.turnNumber} · ${s.alive.size} Spieler"
+        hub.publish(status, info)
+    }
+
+    fun createOnlineRoom() {
+        online?.createRoom(myName)
+    }
+
     fun joinOnlineRoom(code: String) {
-        val s = online ?: return
         remoteLobby = emptyList()
-        s.joinRoom(code, myName)
+        online?.joinRoom(code, myName)
     }
 }

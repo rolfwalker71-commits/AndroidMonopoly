@@ -31,7 +31,7 @@ sealed interface NetMessage {
 
 data class PeerInfo(val key: String, val name: String)
 
-/** Gemeinsame Schnittstelle für Nearby (Nearby Connections) und Online (Firebase). */
+/** Gemeinsame Schnittstelle für Nearby (Nearby Connections) und Online (GameHub). */
 interface GameTransport {
     val peerList: List<PeerInfo>
     fun broadcast(msg: NetMessage)

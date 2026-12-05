@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -63,11 +64,19 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ch.rolfwalker.eidgenoss.audio.SoundEngine
+import ch.rolfwalker.eidgenoss.model.Phase
 import androidx.activity.compose.BackHandler
+import ch.rolfwalker.eidgenoss.update.Updater
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.compose.material.icons.filled.SystemUpdate
 
 @Composable
 fun RootView(app: AppModel) {
@@ -88,7 +97,16 @@ fun RootView(app: AppModel) {
                 Screen.HostLobby -> HostLobbyScreen(app)
                 Screen.JoinLobby -> JoinLobbyScreen(app)
                 Screen.Online -> OnlineScreen(app)
-                Screen.Game -> app.game?.let { GameScreen(it, onExit = { app.goMenu() }) }
+                Screen.Game -> app.game?.let { g ->
+                    val hub = app.online
+                    val notice = when {
+                        hub == null || g.state.phase == Phase.GAME_OVER || g.connectionLost -> null
+                        hub.reconnecting -> "Verbindung unterbrochen, verbinde neu …"
+                        hub.awayNames.isNotEmpty() -> "Verbindung zu ${hub.awayNames.joinToString()} unterbrochen …"
+                        else -> null
+                    }
+                    GameScreen(g, onExit = { app.goMenu() }, notice = notice)
+                }
             }
         }
     }
@@ -100,6 +118,10 @@ fun MenuScreen(app: AppModel) {
     var showRules by rememberSaveable { mutableStateOf(false) }
     var permissionFor by remember { mutableStateOf<(() -> Unit)?>(null) }
     val appear = remember { Animatable(0f) }
+    val ctx = LocalContext.current
+    // Beim Öffnen des Menüs (auch nach der Rückkehr in die App) nach einer neuen Version suchen
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { Updater.check(ctx) } }
     LaunchedEffect(Unit) { appear.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessLow)) }
 
     Box(Modifier.fillMaxSize()) {
@@ -126,6 +148,12 @@ fun MenuScreen(app: AppModel) {
                     modifier = Modifier.widthInMax(430.dp).fillMaxWidth()
                         .graphicsLayer { translationY = (1 - appear.value) * 30 * density; alpha = appear.value },
                 ) {
+                    val update = (Updater.state as? Updater.State.Available)?.release
+                    if (update != null) {
+                        GlassButton({ showSettings = true }) {
+                            LabelContent("Update ${update.tag.removePrefix("v")} verfügbar", Icons.Filled.SystemUpdate, 16.sp, FontWeight.Bold, Theme.gold)
+                        }
+                    }
                     app.saved?.let { g ->
                         PrimaryButton({ app.resume() }, tint = Theme.goldGradient) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -182,20 +210,24 @@ fun SettingsContent(app: AppModel, onDone: () -> Unit) {
             AppTextField(name, { name = it; app.playerName = it }, "Name", Modifier.fillMaxWidth().panel(12.dp).padding(12.dp))
         }
         SettingsToggles()
+        UpdateSection()
         PrimaryButton(onDone) { LabelContent("Fertig", null, 20.sp) }
     }
 }
 
 @Composable
-fun AppTextField(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier, size: Int = 17, keyboardNumber: Boolean = false) {
+fun AppTextField(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier, size: Int = 17, keyboardCode: Boolean = false) {
     Box(modifier) {
         if (value.isEmpty()) T(placeholder, size.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.35f))
         BasicTextField(
             value = value, onValueChange = onChange, singleLine = true,
             textStyle = TextStyle(color = Color.White, fontSize = size.sp, fontWeight = FontWeight.SemiBold),
             cursorBrush = SolidColor(Theme.gold),
-            keyboardOptions = if (keyboardNumber) androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
-            else androidx.compose.foundation.text.KeyboardOptions.Default,
+            keyboardOptions = if (keyboardCode) {
+                KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii)
+            } else {
+                KeyboardOptions.Default
+            },
             modifier = Modifier.fillMaxWidth(),
         )
     }
